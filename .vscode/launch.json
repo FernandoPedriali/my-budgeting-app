@@ -18,11 +18,14 @@
       "justMyCode": false
     },
     {
-      "name": "Frontend: NiceGUI",
-      "type": "python",
+      "name": "Frontend: Next.js",
+      "type": "node",
       "request": "launch",
-      "module": "frontend.app.main",
-      "justMyCode": false
+      "cwd": "${workspaceFolder}/frontend",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev"],
+      "port": 3000,
+      "console": "integratedTerminal"
     },
     {
       "name": "Tests: Pytest",

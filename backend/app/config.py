@@ -19,14 +19,11 @@ class Settings(BaseSettings):
     API_PORT: int = 8000
     API_RELOAD: bool = True
 
-    # Frontend
-    FRONTEND_HOST: str = "0.0.0.0"
-    FRONTEND_PORT: int = 8080
-
     # CORS
     CORS_ORIGINS: list[str] = [
-        "http://localhost:8080",  # Frontend NiceGUI
+        "http://localhost:3000",  # Frontend Next.js (local)
         "http://localhost:8000",  # API docs
+        "http://frontend:3000",   # Frontend Next.js (docker compose)
     ]
 
     model_config = SettingsConfigDict(

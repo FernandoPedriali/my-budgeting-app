@@ -13,7 +13,6 @@ dependencies = [
     "psycopg2-binary>=2.9.9",
     "pydantic>=2.6.0",
     "pydantic-settings>=2.1.0",
-    "nicegui>=1.4.0",
     "httpx>=0.26.0",
     "python-dotenv>=1.0.0",
 ]
@@ -34,7 +33,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["backend*", "frontend*"]
+include = ["backend*"]
 exclude = ["docker*", "docs*", "*.tests*"]
 
 [tool.black]

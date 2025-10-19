@@ -40,13 +40,23 @@ uvicorn backend.app.main:app --reload
 API disponível em: http://localhost:8000
 Docs disponível em: http://localhost:8000/docs
 
-### Frontend (NiceGUI)
+### Frontend (Next.js)
 
 ```bash
-python -m frontend.app.main
+cd frontend
+npm install
+npm run dev
 ```
 
-Interface disponível em: http://localhost:8080
+Interface disponível em: http://localhost:3000
+
+Variáveis de ambiente úteis (arquivo `frontend/.env.local`):
+
+```
+NEXT_PUBLIC_API_URL=http://localhost:8000
+```
+
+No Docker Compose já definimos `NEXT_PUBLIC_API_URL=http://backend:8000` para o ambiente de containers.
 
 ## Testes
 

@@ -187,21 +187,20 @@ Max Width: 640px (sm container)
 Backdrop: rgba(0,0,0,0.5)
 ```
 
-### **Data Table**
+### Data Table
+- Estrutura: tabela responsiva com cabeçalho fixo simples
+- Ordenação: por coluna (toggle asc/desc no header)
+- Paginação: controles de anterior/próxima e contador de páginas
+- Estados: linhas zebradas, bordas suaves, vazio com mensagem "Sem dados"
+- Cores: usa tokens de `tailwind.config.ts` e variantes light/dark
+
+Estilos base:
 ```
-Background: bg-primary
-Border: 1px solid border-color
-Border Radius: lg (8px)
-
-Header:
-  - Background: bg-secondary
-  - Font: 14px, Semibold
-  - Padding: 12px 16px
-
-Row:
-  - Padding: 12px 16px
-  - Border Bottom: 1px solid border-color
-  - Hover: bg-secondary
+Container: overflow-x-auto, border, rounded-lg
+Tabela: min-w-full, text-sm
+Cabeçalho: bg-gray-100 dark:bg-gray-800, font-semibold, px-3 py-2
+Linhas: odd:bg-white even:bg-gray-50 (dark: gray-900 / gray-950)
+Paginação: textos text-xs, botões com border e estados disabled
 ```
 
 ---
@@ -251,7 +250,8 @@ Row:
 
 ## 🎨 Ícones
 
-### **Biblioteca**: Material Icons (via NiceGUI/Quasar)
+### Biblioteca de Ícones
+Recomendado: Material Icons (via CDN) ou Heroicons (com Tailwind CSS).
 
 ### **Tamanhos**
 - **xs**: 16px
@@ -294,7 +294,8 @@ pulse: scale 1 → 1.05 → 1 (loop)
 
 ### **Python (Theme)**
 ```python
-from frontend.app.theme import light_colors, spacing, typography
+// No frontend Next.js, os tokens são definidos no Tailwind (tailwind.config.ts)
+// e utilitários via classes. Exemplo: text-gray-700, bg-primary, rounded-lg, etc.
 
 # Cores
 color = light_colors.primary

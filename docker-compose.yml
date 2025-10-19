@@ -37,15 +37,20 @@ services:
       context: .
       dockerfile: docker/frontend.Dockerfile
     container_name: budgeting_frontend
-    command: python -m frontend.app.main
+    working_dir: /app/frontend
+    command: frontend-entrypoint.sh
     ports:
-      - "8080:8080"
+      - "3000:3000"
     environment:
-      API_URL: http://backend:8000
+      NEXT_PUBLIC_API_URL: http://localhost:8000
     volumes:
       - ./frontend:/app/frontend
+      - /app/frontend/node_modules
     depends_on:
       - backend
 
 volumes:
   postgres_data:
+
+
+
