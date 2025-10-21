@@ -1,56 +1,36 @@
-"""Dashboard page - Overview of finances."""
+"""Dashboard landing page."""
 
 from nicegui import ui
 
-from frontend.app.layouts.base_layout import create_base_layout
+from frontend.app.components import metric_card, surface_card
+from frontend.app.layouts.base import create_layout
 
 
 @ui.page("/")
-def dashboard_page():
-    """Dashboard page with financial overview.
+def dashboard_page() -> None:
+    """Dashboard overview page."""
 
-    This will be the main landing page showing:
-    - Total balance across all accounts
-    - Recent transactions
-    - Income vs Expenses charts
-    - Quick actions
-    """
+    def content() -> None:
+        with ui.row().classes("gap-4 w-full flex-wrap"):
+            metric_card("Saldo Total", "R$ 0,00", icon="savings", trend="Sem dados ainda")
+            metric_card("Receitas do mês", "R$ 0,00", icon="trending_up")
+            metric_card("Despesas do mês", "R$ 0,00", icon="trending_down")
 
-    def build_content():
-        # Placeholder content for now
-        with ui.column().classes("gap-6 w-full"):
-            # Welcome section
-            with ui.card().classes("p-6"):
-                ui.label("Bem-vindo ao My Budget! 👋").classes(
-                    "text-xl font-bold text-gray-800 dark:text-gray-100"
-                )
-                ui.label("Seu painel financeiro está sendo construído...").classes(
-                    "text-gray-600 dark:text-gray-400"
-                )
-
-            # Quick stats (placeholder)
-            with ui.row().classes("gap-4 w-full"):
-                for title, value, icon, color in [
-                    ("Saldo Total", "R$ 0,00", "account_balance_wallet", "primary"),
-                    ("Receitas do Mês", "R$ 0,00", "trending_up", "positive"),
-                    ("Despesas do Mês", "R$ 0,00", "trending_down", "negative"),
-                    ("Transações", "0", "receipt_long", "info"),
+        with surface_card("Próximos passos", subtitle="Os módulos serão liberados conforme as fases"):
+            with ui.list().classes("w-full"):
+                for icon, text in [
+                    ("check_circle", "Fase G concluída: Backend disponível"),
+                    ("task", "Fase I em andamento: Layout e navegação"),
+                    ("pending_actions", "Fase J: Gestão de categorias"),
                 ]:
-                    with ui.card().classes(f"flex-1 p-4 bg-{color}-50 dark:bg-{color}-900"):
-                        ui.icon(icon, size="2rem").classes(f"text-{color}")
-                        ui.label(value).classes(
-                            "text-2xl font-bold text-gray-800 dark:text-gray-100 mt-2"
-                        )
-                        ui.label(title).classes("text-sm text-gray-600 dark:text-gray-400")
+                    with ui.item().classes("gap-3"):
+                        ui.icon(icon).classes("text-primary")
+                        ui.label(text)
 
-            # Coming soon notice
-            with ui.card().classes("p-8 text-center"):
-                ui.icon("construction", size="4rem").classes("text-gray-400 mb-4")
-                ui.label("Dashboard em Construção").classes(
-                    "text-xl font-bold text-gray-800 dark:text-gray-100 mb-2"
-                )
-                ui.label("Em breve você terá acesso a gráficos, relatórios e muito mais!").classes(
-                    "text-gray-600 dark:text-gray-400"
-                )
+    create_layout(
+        "Dashboard",
+        active_route="/",
+        breadcrumb=["Dashboard"],
+        content=content,
+    )
 
-    create_base_layout(title="Dashboard", breadcrumb=["Dashboard"], content_builder=build_content)

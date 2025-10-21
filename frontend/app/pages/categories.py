@@ -1,368 +1,381 @@
-"""Categories page - Manage income and expense categories."""
+"""Categories management page."""
 
-from typing import Optional
+import asyncio
+from typing import Dict, List, Optional, Union
 
 from nicegui import ui
 
-from frontend.app.components.base.button import create_button, create_icon_button
-from frontend.app.components.base.empty_state import create_empty_state
-from frontend.app.components.base.loader import create_skeleton_loader
-from frontend.app.components.custom.color_picker import create_color_picker
-from frontend.app.components.custom.icon_picker import create_icon_picker
-from frontend.app.layouts.base_layout import create_base_layout
-from frontend.app.utils.api_client import api
-from frontend.app.utils.notifications import notify_error, notify_success
+from frontend.app.components import primary_button, secondary_button, tertiary_button
+from frontend.app.layouts.base import create_layout
+from frontend.app.services.api_client import api_client
+from frontend.app.constants import COLOR_PRESETS, ICON_OPTIONS, TRANSACTION_TYPE_LABELS
+
+TYPE_LABELS = TRANSACTION_TYPE_LABELS
+ICON_LABELS = {value: label for value, label in ICON_OPTIONS}
 
 
-class CategoriesPageState:
-    """State management for categories page."""
-
-    def __init__(self):
-        self.categories: list[dict] = []
-        self.filtered_categories: list[dict] = []
-        self.loading: bool = False
-        self.filter_type: Optional[str] = None
-        self.search_query: str = ""
-        self.selected_category: Optional[dict] = None
-        self.modal_open: bool = False
-        self.delete_modal_open: bool = False
-
-
-state = CategoriesPageState()
+def _extract_error_message(error: Exception) -> str:
+    message = str(error)
+    response = getattr(error, "response", None)
+    if response is not None:
+        try:
+            payload = response.json()
+            if isinstance(payload, dict):
+                detail = payload.get("detail")
+                if isinstance(detail, list) and detail:
+                    return detail[0].get("msg", message)
+                if detail:
+                    return str(detail)
+                return response.text
+        except Exception:
+            return message
+    return message
 
 
 @ui.page("/categories")
-async def categories_page():
-    """Categories page for organizing transactions."""
+async def categories_page() -> None:
+    """Categories CRUD entry point."""
 
-    def build_content():
-        with ui.column().classes("gap-6 w-full"):
-            # Header with actions
-            create_header()
+    state: Dict[str, Union[List[Dict], Dict[str, Union[str, bool]], bool, Optional[asyncio.Task]]] = {
+        "all": [],
+        "filtered": [],
+        "filters": {"type": "all", "search": "", "only_active": True},
+        "loading": False,
+        "search_task": None,
+    }
+    container_ref: Dict[str, ui.column] = {}
+    counter_ref: Dict[str, ui.label] = {}
 
-            # Filters
-            create_filters()
+    def update_counter() -> None:
+        counter = counter_ref.get("value")
+        if counter:
+            count = len(state["filtered"])
+            label = "1 categoria encontrada" if count == 1 else f"{count} categorias encontradas"
+            counter.text = label
 
-            # Categories grid
-            with ui.column().classes("w-full") as categories_container:
-                state.categories_container = categories_container
-                ui.timer(0.1, lambda: load_categories(), once=True)
+    def render_categories() -> None:
+        container = container_ref.get("value")
+        if not container:
+            return
 
-    create_base_layout(
-        title="Categorias", breadcrumb=["Dashboard", "Categorias"], content_builder=build_content
+        container.clear()
+
+        if state["loading"]:
+            with container:
+                ui.spinner(size="lg").props("color=primary")
+            return
+
+        if not state["filtered"]:
+            with container:
+                with ui.card().classes(
+                    "surface-card p-6 rounded-2xl items-center text-center gap-3"
+                ):
+                    ui.icon("inbox", size="3rem").classes("text-slate-400")
+                    ui.label("Nenhuma categoria encontrada").classes("text-lg font-semibold")
+                    ui.label("Crie categorias ou ajuste os filtros.").classes(
+                        "text-sm text-slate-500 dark:text-slate-400"
+                    )
+            return
+
+        with container:
+            with ui.row().classes("gap-4 flex-wrap"):
+                for category in state["filtered"]:
+                    color = category.get("color") or "#94A3B8"
+                    background = f"background-color: {color}1A;"
+                    with ui.card().classes("surface-card p-4 rounded-2xl w-72 elevated").style(background):
+                        with ui.row().classes("items-start justify-between w-full"):
+                            with ui.row().classes("items-center gap-3"):
+                                ui.icon(category.get("icon") or "label", size="2rem").style(
+                                    f"color: {color}"
+                                )
+                                with ui.column().classes("gap-1"):
+                                    ui.label(category["name"]).classes("text-base font-semibold")
+                                    ui.badge(TYPE_LABELS.get(category["type"], "Outro")).props(
+                                        "color=positive" if category["type"] == "income" else "color=negative"
+                                    ).classes("text-xs uppercase tracking-wide")
+                            status_label = "Ativa" if category.get("is_active", True) else "Inativa"
+                            status_color = "positive" if category.get("is_active", True) else "grey"
+                            ui.badge(status_label).props(f"color={status_color} outline").classes("text-xs")
+
+                        if category.get("description"):
+                            ui.label(category["description"]).classes(
+                                "text-sm text-slate-600 dark:text-slate-400 mt-3 line-clamp-2"
+                            )
+
+                        with ui.row().classes("items-center justify-end gap-2 mt-4"):
+                            tertiary_button(
+                                "Editar",
+                                icon="edit",
+                                on_click=lambda c=category: open_category_modal(c),
+                            )
+                            tertiary_button(
+                                "Excluir",
+                                icon="delete",
+                                on_click=lambda c=category: open_delete_dialog(c),
+                            ).props("color=negative")
+
+    def apply_filters() -> None:
+        data = list(state["all"])
+        filters = state["filters"]
+
+        if filters["only_active"]:
+            data = [c for c in data if c.get("is_active", True)]
+
+        if filters["type"] != "all":
+            data = [c for c in data if c.get("type") == filters["type"]]
+
+        if filters["search"]:
+            query = filters["search"]
+            data = [
+                c
+                for c in data
+                if query in c.get("name", "").lower() or query in (c.get("description") or "").lower()
+            ]
+
+        state["filtered"] = data
+        update_counter()
+        render_categories()
+
+    async def load_categories(show_feedback: bool = False) -> None:
+        state["loading"] = True
+        render_categories()
+        try:
+            response = await api_client.get_categories()
+            state["all"] = response.get("categories", [])
+            apply_filters()
+            if show_feedback:
+                ui.notify("Categorias atualizadas", color="positive")
+        except Exception as exc:
+            ui.notify(f"Erro ao carregar categorias: {_extract_error_message(exc)}", color="negative")
+        finally:
+            state["loading"] = False
+            render_categories()
+
+    def schedule_search(value: str) -> None:
+        task = state.get("search_task")
+        if isinstance(task, asyncio.Task):
+            task.cancel()
+
+        async def delayed_update() -> None:
+            try:
+                await asyncio.sleep(0.5)
+                state["filters"]["search"] = (value or "").strip().lower()
+                apply_filters()
+            except asyncio.CancelledError:
+                pass
+
+        state["search_task"] = asyncio.create_task(delayed_update())
+
+    def open_category_modal(category: Optional[Dict] = None) -> None:
+        is_edit = category is not None
+        dialog = ui.dialog()
+
+        selected_color = {"value": (category or {}).get("color", COLOR_PRESETS[0][0])}
+        selected_icon = {"value": (category or {}).get("icon", ICON_OPTIONS[0][0])}
+
+        color_buttons: List[tuple[ui.button, str]] = []
+        icon_buttons: List[tuple[ui.button, str]] = []
+        refs: Dict[str, Optional[ui.element]] = {"color_label": None, "icon_label": None, "color_input": None}
+
+        def update_color_buttons() -> None:
+            for button, value in color_buttons:
+                if value.lower() == selected_color["value"].lower():
+                    button.classes(add="ring-2 ring-offset-2 ring-primary")
+                else:
+                    button.classes(remove="ring-2 ring-offset-2 ring-primary")
+            if refs["color_label"]:
+                refs["color_label"].text = selected_color["value"].upper()
+
+        def set_color(value: str) -> None:
+            selected_color["value"] = value
+            if refs["color_input"] and refs["color_input"].value != value:
+                refs["color_input"].value = value
+            update_color_buttons()
+
+        def on_color_input(event) -> None:
+            if event.value:
+                selected_color["value"] = event.value
+                update_color_buttons()
+
+        def update_icon_buttons() -> None:
+            for button, value in icon_buttons:
+                if value == selected_icon["value"]:
+                    button.props("flat round dense color=primary")
+                else:
+                    button.props("flat round dense color=grey-5")
+            if refs["icon_label"]:
+                refs["icon_label"].text = ICON_LABELS.get(
+                    selected_icon["value"], selected_icon["value"]
+                )
+
+        def set_icon(value: str) -> None:
+            selected_icon["value"] = value
+            update_icon_buttons()
+
+        with dialog, ui.card().classes("surface-card p-6 rounded-2xl w-[440px] gap-4"):
+            ui.label("Editar Categoria" if is_edit else "Nova Categoria").classes(
+                "text-xl font-semibold"
+            )
+
+            name_input = ui.input(
+                "Nome *",
+                value=(category or {}).get("name", ""),
+            ).props("outlined dense clearable autocomplete=off")
+
+            type_select = ui.select(
+                options=TYPE_LABELS,
+                value=(category or {}).get("type", "expense"),
+                label="Tipo *",
+            ).props("outlined dense")
+
+            desc_input = ui.textarea(
+                "Descrição",
+                value=(category or {}).get("description", "") or "",
+            ).props("outlined autogrow")
+
+            ui.label("Cor *").classes("text-sm font-medium text-slate-600 dark:text-slate-300")
+            with ui.row().classes("gap-2 flex-wrap"):
+                for value, label in COLOR_PRESETS:
+                    button = ui.button("").props("flat round dense").style(
+                        f"background:{value}; width:36px; height:36px;"
+                    )
+                    button.on_click(lambda _, v=value: set_color(v))
+                    with button:
+                        ui.tooltip(f"{label} ({value})")
+                    color_buttons.append((button, value))
+            refs["color_label"] = ui.label("").classes("text-xs text-slate-500 dark:text-slate-400")
+            color_input = ui.color_input("Cor personalizada", value=selected_color["value"])
+            color_input.on_value_change(on_color_input)
+            refs["color_input"] = color_input
+            update_color_buttons()
+
+            ui.label("Ícone *").classes("text-sm font-medium text-slate-600 dark:text-slate-300 mt-2")
+            with ui.row().classes("gap-2 flex-wrap"):
+                for value, label in ICON_OPTIONS:
+                    button = ui.button(icon=value).props("flat round dense color=grey-5")
+                    button.on_click(lambda _, v=value: set_icon(v))
+                    with button:
+                        ui.tooltip(label)
+                    icon_buttons.append((button, value))
+            refs["icon_label"] = ui.label("").classes("text-xs text-slate-500 dark:text-slate-400")
+            update_icon_buttons()
+
+            async def submit() -> None:
+                name = (name_input.value or "").strip()
+                if not name:
+                    ui.notify("O nome é obrigatório.", color="negative")
+                    name_input.props("error error-message=Informe o nome da categoria")
+                    return
+                name_input.props(remove="error error-message")
+
+                payload = {
+                    "name": name,
+                    "type": type_select.value or "expense",
+                    "description": (desc_input.value or "").strip() or None,
+                    "color": selected_color["value"],
+                    "icon": selected_icon["value"],
+                }
+
+                action_button.props("loading")
+                try:
+                    if is_edit:
+                        await api_client.update_category(category["id"], payload)
+                        ui.notify("Categoria atualizada com sucesso!", color="positive")
+                    else:
+                        await api_client.create_category(payload)
+                        ui.notify("Categoria criada com sucesso!", color="positive")
+                    dialog.close()
+                    await load_categories()
+                except Exception as exc:
+                    ui.notify(_extract_error_message(exc), color="negative")
+                finally:
+                    action_button.props(remove="loading")
+
+            with ui.row().classes("justify-end gap-2 w-full mt-2"):
+                secondary_button("Cancelar", on_click=dialog.close)
+                action_button = primary_button("Salvar", icon="check", on_click=submit)
+
+        dialog.open()
+
+    def open_delete_dialog(category: Dict) -> None:
+        dialog = ui.dialog()
+
+        async def confirm_delete() -> None:
+            delete_button.props("loading")
+            try:
+                await api_client.delete_category(category["id"])
+                ui.notify("Categoria desativada com sucesso!", color="positive")
+                dialog.close()
+                await load_categories()
+            except Exception as exc:
+                ui.notify(_extract_error_message(exc), color="negative")
+            finally:
+                delete_button.props(remove="loading")
+
+        with dialog, ui.card().classes("surface-card p-6 rounded-2xl w-[380px] gap-4"):
+            ui.icon("warning", size="2.5rem").classes("text-negative")
+            ui.label("Deletar Categoria").classes("text-xl font-semibold")
+            ui.label(
+                f"Tem certeza que deseja deletar a categoria \"{category['name']}\"?"
+            ).classes("text-sm text-slate-600 dark:text-slate-400")
+            ui.label(
+                "Esta categoria não poderá ser deletada caso existam transações associadas."
+            ).classes("text-xs text-slate-500 dark:text-slate-500")
+
+            with ui.row().classes("justify-end gap-2 w-full mt-2"):
+                secondary_button("Cancelar", on_click=dialog.close)
+                delete_button = tertiary_button(
+                    "Deletar",
+                    icon="delete",
+                    on_click=confirm_delete,
+                ).props("color=negative")
+
+        dialog.open()
+
+    def handle_type_change(value: str) -> None:
+        state["filters"]["type"] = value
+        apply_filters()
+
+    def handle_only_active_change(value: bool) -> None:
+        state["filters"]["only_active"] = bool(value)
+        apply_filters()
+
+    def content() -> None:
+        with ui.row().classes("w-full items-center justify-between"):
+            ui.label("Gerencie categorias de receitas e despesas.").classes(
+                "text-slate-500 dark:text-slate-400"
+            )
+            primary_button("Nova Categoria", icon="add", on_click=lambda: open_category_modal())
+
+        with ui.card().classes("surface-card p-5 rounded-2xl w-full"):
+            with ui.row().classes("gap-4 flex-wrap w-full items-center"):
+                toggle = ui.toggle(
+                    {"all": "Todas", "income": "Receitas", "expense": "Despesas"},
+                    value=state["filters"]["type"],
+                )
+                toggle.on_value_change(lambda e: handle_type_change(e.value))
+                toggle.classes("text-sm")
+
+                search_field = ui.input("Buscar por nome ou descrição...").props(
+                    "outlined dense clearable prepend-icon=search"
+                )
+                search_field.on_value_change(lambda e: schedule_search(e.value or ""))
+
+                only_active = ui.switch("Apenas ativas", value=True).props("color=primary")
+                only_active.on_value_change(lambda e: handle_only_active_change(e.value))
+
+                counter = ui.label("").classes("text-sm text-slate-500 dark:text-slate-400 ml-auto")
+                counter_ref["value"] = counter
+
+        container = ui.column().classes("gap-4 w-full")
+        container_ref["value"] = container
+        render_categories()
+
+    create_layout(
+        "Categorias",
+        active_route="/categories",
+        breadcrumb=["Dashboard", "Categorias"],
+        content=content,
     )
 
-
-def create_header():
-    """Create page header with title and actions."""
-    with ui.row().classes("w-full justify-between items-center"):
-        ui.label("Gerencie suas categorias").classes("text-gray-600 dark:text-gray-400")
-
-        create_button(
-            text="Nova Categoria",
-            icon="add",
-            on_click=lambda: open_category_modal(),
-            variant="primary",
-        )
-
-
-def create_filters():
-    """Create filter section."""
-    with ui.card().classes("w-full p-4"):
-        with ui.row().classes("gap-4 w-full items-center"):
-            # Type filter
-            with ui.row().classes("gap-2 items-center"):
-                ui.label("Tipo:").classes("text-sm font-medium text-gray-700 dark:text-gray-300")
-
-                filter_buttons = (
-                    ui.toggle(
-                        ["Todas", "Receitas", "Despesas"],
-                        value="Todas",
-                        on_change=lambda e: filter_by_type(e.value),
-                    )
-                    .props("color=primary")
-                    .classes("text-sm")
-                )
-
-            # Search
-            with ui.row().classes("flex-1 gap-2 items-center"):
-                ui.icon("search").classes("text-gray-400")
-                search_input = (
-                    ui.input(placeholder="Buscar por nome...")
-                    .props("dense outlined")
-                    .classes("flex-1")
-                )
-                search_input.on("input", lambda e: filter_by_search(e.value))
-
-
-def filter_by_type(filter_value: str):
-    """Filter categories by type."""
-    if filter_value == "Todas":
-        state.filter_type = None
-    elif filter_value == "Receitas":
-        state.filter_type = "income"
-    elif filter_value == "Despesas":
-        state.filter_type = "expense"
-
-    apply_filters()
-
-
-def filter_by_search(search_value: str):
-    """Filter categories by search query."""
-    state.search_query = search_value.lower()
-    apply_filters()
-
-
-def apply_filters():
-    """Apply all filters to categories list."""
-    state.filtered_categories = state.categories
-
-    # Filter by type
-    if state.filter_type:
-        state.filtered_categories = [
-            cat for cat in state.filtered_categories if cat["type"] == state.filter_type
-        ]
-
-    # Filter by search
-    if state.search_query:
-        state.filtered_categories = [
-            cat for cat in state.filtered_categories if state.search_query in cat["name"].lower()
-        ]
-
-    render_categories()
-
-
-async def load_categories():
-    """Load categories from API."""
-    state.loading = True
-    render_categories()
-
-    try:
-        response = await api.get_categories(is_active=True)
-        state.categories = response.get("categories", [])
-        state.filtered_categories = state.categories
-        render_categories()
-    except Exception as e:
-        notify_error(f"Erro ao carregar categorias: {str(e)}")
-    finally:
-        state.loading = False
-
-
-def render_categories():
-    """Render categories grid."""
-    state.categories_container.clear()
-
-    with state.categories_container:
-        if state.loading:
-            create_skeleton_loader(lines=5)
-        elif not state.filtered_categories:
-            if state.search_query or state.filter_type:
-                create_empty_state(
-                    icon="search_off",
-                    title="Nenhuma categoria encontrada",
-                    description="Tente ajustar os filtros de busca",
-                )
-            else:
-                create_empty_state(
-                    icon="label_off",
-                    title="Nenhuma categoria cadastrada",
-                    description="Crie sua primeira categoria para começar a organizar suas finanças",
-                    action_text="Criar Categoria",
-                    on_action=lambda: open_category_modal(),
-                )
-        else:
-            # Grid of category cards
-            with ui.row().classes("gap-4 w-full flex-wrap"):
-                for category in state.filtered_categories:
-                    create_category_card(category)
-
-
-def create_category_card(category: dict):
-    """Create a category card."""
-    type_config = {
-        "income": {"label": "Receita", "color": "positive"},
-        "expense": {"label": "Despesa", "color": "negative"},
-    }
-
-    config = type_config.get(category["type"], {"label": "Outro", "color": "grey"})
-
-    with ui.card().classes("p-4 cursor-pointer hover:shadow-lg transition-shadow w-64"):
-        with ui.row().classes("w-full justify-between items-start"):
-            # Icon and color
-            with ui.row().classes("gap-3 items-center flex-1"):
-                with (
-                    ui.element("div")
-                    .classes(f"p-3 rounded-lg")
-                    .style(f"background-color: {category['color']}20")
-                ):
-                    ui.icon(category["icon"], size="1.5rem").style(f"color: {category['color']}")
-
-                with ui.column().classes("gap-1 flex-1"):
-                    ui.label(category["name"]).classes(
-                        "text-base font-medium text-gray-800 dark:text-gray-100"
-                    )
-                    ui.label(config["label"]).classes(f"text-xs text-{config['color']}")
-
-            # Actions menu
-            with ui.button(icon="more_vert").props("flat dense round size=sm"):
-                with ui.menu():
-                    ui.menu_item(
-                        "Editar", lambda c=category: open_category_modal(c), auto_close=True
-                    ).props("icon=edit")
-                    ui.menu_item(
-                        "Excluir", lambda c=category: open_delete_modal(c), auto_close=True
-                    ).props("icon=delete")
-
-        # Description
-        if category.get("description"):
-            ui.label(category["description"]).classes(
-                "text-sm text-gray-600 dark:text-gray-400 mt-2 line-clamp-2"
-            )
-
-
-def open_category_modal(category: Optional[dict] = None):
-    """Open modal for creating/editing category."""
-    state.selected_category = category
-    is_edit = category is not None
-
-    # Form state
-    form_data = {
-        "name": category["name"] if is_edit else "",
-        "type": category["type"] if is_edit else "expense",
-        "description": category.get("description", "") if is_edit else "",
-        "color": category["color"] if is_edit else "#EF4444",
-        "icon": category["icon"] if is_edit else "label",
-    }
-
-    with ui.dialog() as dialog, ui.card().classes("w-full max-w-md"):
-        dialog.open()
-
-        # Header
-        with ui.row().classes("w-full justify-between items-center mb-4"):
-            ui.label("Editar Categoria" if is_edit else "Nova Categoria").classes(
-                "text-xl font-bold"
-            )
-            create_icon_button(icon="close", on_click=dialog.close)
-
-        # Form
-        with ui.column().classes("gap-4 w-full"):
-            # Name
-            name_input = (
-                ui.input(label="Nome *", value=form_data["name"])
-                .props("outlined")
-                .classes("w-full")
-            )
-            name_input.on("input", lambda e: form_data.update({"name": e.value}))
-
-            # Type
-            type_select = (
-                ui.select(
-                    label="Tipo *",
-                    options={"income": "Receita", "expense": "Despesa"},
-                    value=form_data["type"],
-                )
-                .props("outlined")
-                .classes("w-full")
-            )
-            type_select.on("update:model-value", lambda e: form_data.update({"type": e.value}))
-
-            # Description
-            desc_input = (
-                ui.textarea(label="Descrição", value=form_data["description"])
-                .props("outlined")
-                .classes("w-full")
-            )
-            desc_input.on("input", lambda e: form_data.update({"description": e.value}))
-
-            # Color picker
-            create_color_picker(
-                label="Cor",
-                value=form_data["color"],
-                on_change=lambda color: form_data.update({"color": color}),
-            )
-
-            # Icon picker
-
-            create_icon_picker(
-                label="Ícone",
-                value=form_data["icon"],
-                on_change=lambda icon: form_data.update({"icon": icon}),
-            )
-
-        # Actions
-        with ui.row().classes("w-full justify-end gap-2 mt-4"):
-            create_button("Cancelar", on_click=dialog.close, variant="secondary")
-            create_button(
-                "Salvar" if is_edit else "Criar",
-                on_click=lambda: save_category(form_data, is_edit, dialog),
-                variant="primary",
-            )
-
-
-async def save_category(form_data: dict, is_edit: bool, dialog):
-    """Save category (create or update)."""
-    # Validation
-    if not form_data["name"]:
-        notify_error("O nome é obrigatório")
-        return
-
-    try:
-        if is_edit:
-            await api.update_category(state.selected_category["id"], form_data)
-            notify_success("Categoria atualizada com sucesso!")
-        else:
-            await api.create_category(form_data)
-            notify_success("Categoria criada com sucesso!")
-
-        dialog.close()
-        await load_categories()
-    except Exception as e:
-        error_msg = str(e)
-        if "already exists" in error_msg.lower():
-            notify_error("Já existe uma categoria com este nome")
-        else:
-            notify_error(f"Erro ao salvar categoria: {error_msg}")
-
-
-def open_delete_modal(category: dict):
-    """Open confirmation modal for deleting category."""
-    state.selected_category = category
-
-    with ui.dialog() as dialog, ui.card().classes("w-full max-w-md"):
-        dialog.open()
-
-        # Header
-        with ui.row().classes("w-full items-center gap-3 mb-4"):
-            ui.icon("warning", size="2rem").classes("text-negative")
-            ui.label("Confirmar Exclusão").classes("text-xl font-bold")
-
-        # Content
-        with ui.column().classes("gap-2"):
-            ui.label(f"Deseja realmente excluir a categoria '{category['name']}'?").classes(
-                "text-gray-700 dark:text-gray-300"
-            )
-            ui.label(
-                "Esta ação não poderá ser desfeita se a categoria estiver sendo usada em transações."
-            ).classes("text-sm text-gray-600 dark:text-gray-400")
-
-        # Actions
-        with ui.row().classes("w-full justify-end gap-2 mt-4"):
-            create_button("Cancelar", on_click=dialog.close, variant="ghost")
-            create_button("Excluir", on_click=lambda: delete_category(dialog), variant="error")
-
-
-async def delete_category(dialog):
-    """Delete the selected category."""
-    try:
-        await api.delete_category(state.selected_category["id"])
-        notify_success("Categoria excluída com sucesso!")
-        dialog.close()
-        await load_categories()
-    except Exception as e:
-        error_msg = str(e)
-        if "in use" in error_msg.lower() or "foreign key" in error_msg.lower():
-            notify_error(
-                "Não é possível excluir esta categoria pois ela está sendo usada em transações"
-            )
-        else:
-            notify_error(f"Erro ao excluir categoria: {error_msg}")
+    await load_categories()
