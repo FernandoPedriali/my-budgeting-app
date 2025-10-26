@@ -55,5 +55,19 @@
 
   // Spell Checker
   "cSpell.language": "en,pt,pt_BR",
-  "cSpell.dictionaries": ["pt-br"]
+  "cSpell.dictionaries": [
+    "pt-br"
+  ],
+  "cSpell.words": [
+    "alimentacao",
+    "cartao",
+    "educacao",
+    "nicegui",
+    "poupanca",
+    "saida",
+    "saude",
+    "servicos",
+    "transacao",
+    "transacoes"
+  ]
 }
