@@ -1,4 +1,4 @@
-from components import inputs, toggle_button
+from components import inputs, selectors, toggle_button
 from nicegui import ui
 
 TIPO_TRANSACAO_CONFIG = {
@@ -6,23 +6,6 @@ TIPO_TRANSACAO_CONFIG = {
     "transfer": {"display_name": "Transferência", "color": "primary"},
     "income": {"display_name": "Receita", "color": "positive"},
 }
-
-
-def seletor_conta(label: str):
-    return ui.select(
-        options=contas,
-        label=label,
-        with_input=True,  # Permite que o usuário digite para filtrar a lista
-    ).classes("flex-1 w-full")
-
-
-def seletor_categoria():
-    return ui.select(
-        options=categorias_despesa,
-        label="Categoria",
-        with_input=True,  # Permite que o usuário digite para filtrar a lista
-    ).classes("flex-1 w-full")
-
 
 categorias_despesa = {
     "alimentacao": "Alimentação",
@@ -62,7 +45,7 @@ def test_transaction_modal():
             with ui.column():
                 ui.label("Registrar Nova Transação").classes("text-h6")
 
-                toggle = toggle_button.color_toggle(TIPO_TRANSACAO_CONFIG)
+                toggle = toggle_button.color_toggle(TIPO_TRANSACAO_CONFIG, initial_value="expense")
 
                 description_input = inputs.base_input(label="Descrição")
 
@@ -72,47 +55,53 @@ def test_transaction_modal():
                     _date_input = inputs.date_input(label="Data")
 
                 with ui.row().classes("w-full no-wrap gap-4 flex-col sm:flex-row"):
-                    _seletor_conta = seletor_conta("Conta")
-                    _seletor_categoria = seletor_categoria()
-                    seletor_conta_entrada = seletor_conta("Conta de Entrada")
-                    seletor_conta_saida = seletor_conta("Conta de Saída")
 
-                def atualizar_categorias(e):
-                    _seletor_categoria.set_value(None)  # Limpa a seleção
+                    # Seletor de conta para despesa e receita
+                    seletor_conta = selectors.selector("Conta", contas)
 
-                    if e.value == "Despesa":
-                        _seletor_categoria.set_options(categorias_despesa)
-                        _seletor_categoria.set_visibility(True)
-                    elif e.value == "Receita":
-                        _seletor_categoria.set_options(categorias_receita)
-                        _seletor_categoria.set_visibility(True)
-                    else:
-                        # Esconde o campo "Categoria"
-                        _seletor_categoria.set_visibility(False)
+                    # Seletor de categoria para despesa ou receita
+                    seletor_categoria_despesa = selectors.selector("Categoria", categorias_despesa)
+                    seletor_categoria_receita = selectors.selector("Categoria", categorias_receita)
+                    seletor_categoria_receita.set_visibility(False)
 
-                def atualizar_contas(e):
+                    # Seletor de contas de entrada e saída para transferência
+                    seletor_conta_saida = selectors.selector("Conta de saída", contas)
+                    seletor_conta_saida.set_visibility(False)
+                    seletor_conta_entrada = selectors.selector("Conta de entrada", contas)
+                    seletor_conta_entrada.set_visibility(False)
+
+                def atualizar_exibicao_categorias(e):
                     match e.value:
-                        case "Despesa" | "Receita":
-                            _seletor_conta.set_value(None)
+                        case "expense":
+                            seletor_categoria_despesa.set_visibility(True)
+                            seletor_categoria_receita.set_visibility(False)
 
-                            _seletor_conta.set_visibility(True)
+                        case "income":
+                            seletor_categoria_despesa.set_visibility(False)
+                            seletor_categoria_receita.set_visibility(True)
+
+                        case _:
+                            seletor_categoria_despesa.set_visibility(False)
+                            seletor_categoria_receita.set_visibility(False)
+
+                def atualizar_exibicao_contas(e):
+                    match e.value:
+                        case "expense" | "income":
+                            seletor_conta.set_visibility(True)
                             seletor_conta_entrada.set_visibility(False)
                             seletor_conta_saida.set_visibility(False)
-                        case "Transferência":
-                            seletor_conta_entrada.set_value(None)
-                            seletor_conta_saida.set_value(None)
-
-                            _seletor_conta.set_visibility(False)
+                        case "transfer":
+                            seletor_conta.set_visibility(False)
                             seletor_conta_entrada.set_visibility(True)
                             seletor_conta_saida.set_visibility(True)
                         case _:
-                            _seletor_conta.set_visibility(False)
+                            seletor_conta.set_visibility(False)
                             seletor_conta_entrada.set_visibility(False)
                             seletor_conta_saida.set_visibility(False)
 
-                # 4. REGISTRA A LÓGICA no evento on_change do toggle
-                toggle.on_value_change(atualizar_categorias)
-                toggle.on_value_change(atualizar_contas)
+                # Executa as funções de atualização quando o toggle mudar de valor
+                toggle.on_value_change(atualizar_exibicao_categorias)
+                toggle.on_value_change(atualizar_exibicao_contas)
 
                 ui.checkbox("Lançar mais uma transação após salvar")
 
@@ -122,10 +111,6 @@ def test_transaction_modal():
                     ui.button("Salvar", color="positive", on_click=modal.close)
 
     modal.open()
-    _seletor_categoria.set_visibility(False)
-    _seletor_conta.set_visibility(False)
-    seletor_conta_saida.set_visibility(False)
-    seletor_conta_entrada.set_visibility(False)
 
 
 @ui.page("/")

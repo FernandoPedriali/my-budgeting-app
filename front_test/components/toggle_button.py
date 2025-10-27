@@ -1,12 +1,14 @@
 from nicegui import ui
 
 
-def base_toggle_button(options: dict):
-    toggle_button = ui.toggle(options).props("stretch spread").classes("text-sm")
+def base_toggle_button(options: dict, initial_value: str = None):  # type: ignore
+    toggle_button = (
+        ui.toggle(options, value=initial_value).props("stretch spread").classes("text-sm")
+    )
     return toggle_button
 
 
-def color_toggle(options_config: dict):
+def color_toggle(options_config: dict, initial_value: str = None):  # type: ignore
     """
     Cria um ui.toggle customizado a partir de um dicionário de configuração.
 
@@ -29,7 +31,10 @@ def color_toggle(options_config: dict):
     color_map = {value: config["color"] for value, config in options_config.items()}
 
     # Criar o Toggle
-    toggle = base_toggle_button(toggle_options)
+    toggle = base_toggle_button(toggle_options, initial_value=initial_value)
+
+    # Definir a cor inicial
+    toggle.props(f"toggle-color={color_map.get(initial_value, 'primary')}")
 
     # Criar a função de alterar cor
     def update_color(e):
